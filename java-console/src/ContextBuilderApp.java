@@ -152,6 +152,46 @@ public final class ContextBuilderApp {
         boolean overwritingExistingFile = Files.exists(outputFile);
         writeOutputFile(outputDirectory, config, result);
         printRunSummary(outputDirectory, outputFile, result, overwritingExistingFile);
+        if (options.copyFile) {
+            copyFileToClipboard(outputFile);
+            System.out.println("Plik skopiowano do schowka.");
+        }
+    }
+
+    private static void copyFileToClipboard(Path outputFile) throws IOException {
+        Path osascript = Path.of("/usr/bin/osascript");
+        if (!Files.isExecutable(osascript)) {
+            throw new IOException("Plik zapisano. Kopiowanie pliku do schowka wymaga macOS.");
+        }
+
+        String script = """
+                ObjC.import('AppKit');
+
+                function run(argv) {
+                    const pasteboard = $.NSPasteboard.generalPasteboard;
+                    if (pasteboard.isNil()) {
+                        throw new Error('Schowek systemowy jest niedostępny.');
+                    }
+                    const file = $.NSURL.fileURLWithPath(argv[0]);
+                    pasteboard.clearContents;
+                    if (!pasteboard.writeObjects($.NSArray.arrayWithObject(file))) {
+                        throw new Error('Nie można skopiować pliku do schowka.');
+                    }
+                }
+                """;
+        Process process = new ProcessBuilder(
+                osascript.toString(), "-l", "JavaScript", "-e", script, outputFile.toAbsolutePath().toString())
+                .inheritIO()
+                .start();
+        try {
+            if (process.waitFor() != 0) {
+                throw new IOException("Plik zapisano, ale nie udało się skopiować go do schowka.");
+            }
+        } catch (InterruptedException exception) {
+            process.destroy();
+            Thread.currentThread().interrupt();
+            throw new IOException("Plik zapisano, ale kopiowanie do schowka zostało przerwane.", exception);
+        }
     }
 
     private void printRunSummary(
@@ -286,6 +326,7 @@ public final class ContextBuilderApp {
     private CommandLineOptions parseCommandLineArguments(String[] args) {
         Path rootDirectory = null;
         Path outputDirectory = null;
+        boolean copyFile = false;
         Set<String> excludedFiles = Collections.emptySet();
         Set<String> excludedFolders = Collections.emptySet();
         Set<String> excludedExtensions = Collections.emptySet();
@@ -301,6 +342,10 @@ public final class ContextBuilderApp {
             }
             if ("--output-dir".equals(argument)) {
                 outputDirectory = readOutputDirectory(readOptionValue(args, ++index, argument), argument);
+                continue;
+            }
+            if ("--copy-file".equals(argument)) {
+                copyFile = true;
                 continue;
             }
             if ("--mode".equals(argument)) {
@@ -338,7 +383,8 @@ public final class ContextBuilderApp {
                 excludedFolders,
                 excludedExtensions,
                 mode,
-                structureFileScope
+                structureFileScope,
+                copyFile
         );
     }
 
@@ -423,6 +469,7 @@ public final class ContextBuilderApp {
         System.out.println("  --mode <report|structure>       Tryb działania. Domyślnie: report.");
         System.out.println("  --structure-files <report|all>  Pliki w strukturze. Domyślnie: report.");
         System.out.println("  --output-dir <katalog>          Katalog wynikowy. Domyślnie: ~/Downloads.");
+        System.out.println("  --copy-file                    Kopiuje zapisany plik do schowka macOS.");
         System.out.println("  --exclude-files <lista>         Wykluczenia plików oddzielone przecinkami.");
         System.out.println("  --exclude-folders <lista>       Wykluczenia folderów oddzielone przecinkami.");
         System.out.println("  --exclude-extensions <lista>    Wykluczenia rozszerzeń oddzielone przecinkami.");
@@ -994,6 +1041,7 @@ public final class ContextBuilderApp {
         private final Set<String> excludedExtensions;
         private final Mode mode;
         private final StructureFileScope structureFileScope;
+        private final boolean copyFile;
 
         private CommandLineOptions(
                 Path rootDirectory,
@@ -1002,7 +1050,8 @@ public final class ContextBuilderApp {
                 Set<String> excludedFolders,
                 Set<String> excludedExtensions,
                 Mode mode,
-                StructureFileScope structureFileScope
+                StructureFileScope structureFileScope,
+                boolean copyFile
         ) {
             this.rootDirectory = rootDirectory;
             this.outputDirectory = outputDirectory;
@@ -1011,6 +1060,7 @@ public final class ContextBuilderApp {
             this.excludedExtensions = excludedExtensions;
             this.mode = mode;
             this.structureFileScope = structureFileScope;
+            this.copyFile = copyFile;
         }
     }
 
